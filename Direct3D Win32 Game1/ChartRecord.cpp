@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ChartRecord.h"
 #include "imgui.h"
+#include "EditorShell.h"
 #include <algorithm>
 #include <cmath>
 
@@ -15,9 +16,12 @@ namespace
 	};
 	LaneHold g_Hold[6];
 	bool g_Recording = false;
+	bool g_WasPlaying = false;
+	bool g_ClickRequested = false;	//ボタンが押されたら変える
 
 	struct TakeNote { int lane; float rawStart; float rawEnd; };
 	std::vector<TakeNote> g_Take;
+
 
 	float RawTime(const ChartRecord::Frame& f)
 	{
@@ -31,68 +35,17 @@ namespace
 		return (v.size() % 2 == 1) ? v[m] : (v[m - 1] + v[m]) * 0.5f;
 	}
 
-	//叩いた時間をノーツを置く時間に直す
-	float ToNoteTime(const ChartRecord::Frame& f)
+	int Commit(const ChartRecord::Frame& f, std::vector<Note>& notes)
 	{
-		float t = f.musicTime - f.latencySec;
-		if (f.snap) t = f.snap(t);
-		return std::max(0.0f, t);
-	}
-
-	//tap or long?
-	void Release(int lane, float endTime, const ChartRecord::Frame& f, std::vector<Note>& notes)
-	{
-		const float startTime = g_Hold[lane].startTime;
-		const float hold = endTime - startTime;	//押してた長さ
-		const float longSec = ChartRecord::kLong * f.ctx.SecPerBeat();	//ロングの長さ
-
-		NoteType type = (hold > longSec) ? LONGNOTE : TAP;
-		if (PatternTool::Exists(notes, lane, startTime)) return;	//2回目用。2回目に叩いたところに1回目があったら置かない
-
-		notes.push_back(PatternTool::MakeNote(
-			type, lane, startTime, (type == LONGNOTE) ? hold : 0.0f, -1, f.ctx
-		));
-	}
-}
-
-namespace ChartRecord
-{
-	void Start()
-	{
-		g_Recording = true;
-		for (auto& h : g_Hold) h = LaneHold();
-		g_Take.clear();
-	}
-
-	bool IsRecording()
-	{
-		return g_Recording;
-	}
-
-	void Update(const Frame& f)
-	{
-		if (!g_Recording || !f.playing) return;
-		if (ImGui::GetIO().WantTextInput) return;	//文字を打っている間は録らない
-
+		// 押したまま止めた分も、ここで離したことにする
 		for (int lane = 0; lane < 6; lane++)
 		{
-			bool now = ImGui::IsKeyDown(kLaneKeys[lane]);
-			LaneHold& h = g_Hold[lane];
-
-			if (now && !h.down)
-			{
-				h.down = true;
-				h.startTime = RawTime(f);
-			}
-			else if(!now && h.down)
-			{
-				h.down = false;
-				g_Take.push_back({ lane,h.startTime,RawTime(f) });
-			}
+			if (!g_Hold[lane].down) continue;
+			g_Take.push_back({ lane, g_Hold[lane].startTime, RawTime(f) });
+			g_Hold[lane].down = false;
 		}
-	}
-	int Stop(const Frame& f, std::vector<Note>& notes)
-	{
+		if (g_Take.empty()) return 0;
+
 		if (!g_Recording) return 0;
 		g_Recording = false;
 
@@ -110,7 +63,7 @@ namespace ChartRecord
 		const float bias = Median(diffs);
 
 		//遅れを引いて置く
-		const float longSec = kLong * f.ctx.SecPerBeat();
+		const float longSec = ChartRecord::kLong * f.ctx.SecPerBeat();
 		int placed = 0;
 		for (const auto& t : g_Take)
 		{
@@ -133,5 +86,70 @@ namespace ChartRecord
 		g_Take.clear();
 		if (placed > 0) PatternTool::SortNotes(notes);
 		return placed;
+	}
+}
+
+namespace ChartRecord
+{
+	void Start()
+	{
+		g_Recording = true;
+		for (auto& h : g_Hold) h = LaneHold();
+		g_Take.clear();
+	}
+
+	bool IsRecording()
+	{
+		return g_Recording;
+	}
+
+	bool DrawButton(float size)
+	{
+		return false;
+	}
+
+	bool ConsumeClick()
+	{
+		return false;
+	}
+
+	int Update(const Frame& f, std::vector<Note>& notes)
+	{
+		int placed = 0;
+		if (g_Recording)
+		{
+			if (f.playing && !ImGui::GetIO().WantTextInput)
+			{
+				for (int lane = 0; lane < 6; lane++)
+				{
+					bool now = ImGui::IsKeyDown(kLaneKeys[lane]);
+					LaneHold& h = g_Hold[lane];
+
+					if (now && !h.down)
+					{
+						h.down = true;
+						h.startTime = RawTime(f);
+					}
+					else if (!now && h.down)
+					{
+						h.down = false;
+						g_Take.push_back({ lane,h.startTime,RawTime(f) });
+					}
+				}
+			}
+		}
+		if (g_WasPlaying && !f.playing)
+		{
+			placed = Commit(f, notes);
+		}
+		g_WasPlaying = f.playing;
+		return placed;
+	}
+	int Stop(const Frame& f, std::vector<Note>& notes)
+	{
+		if (!g_Recording) return 0;
+		int n = Commit(f, notes);
+		g_Recording = false;
+		return n;
 	}
 }

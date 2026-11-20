@@ -339,6 +339,7 @@ namespace LatencyLab
 	}
 	float SavedOffsetSec()
 	{
+		if (!s_SavedLoaded)LoadSaved();
 		return s_Saved.value("offsetMs", 0.0f) / 1000.0f;
 	}
 }

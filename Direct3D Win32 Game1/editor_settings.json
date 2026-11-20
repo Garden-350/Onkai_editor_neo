@@ -1,3 +1,9 @@
 {
-  "panelBackgrounds": {}
+  "panelBackgrounds": {
+    "Pattern Tools": {
+      "alpha": 0.3400000035762787,
+      "fit": 0,
+      "path": "asset/Long(kari).jpg"
+    }
+  }
 }

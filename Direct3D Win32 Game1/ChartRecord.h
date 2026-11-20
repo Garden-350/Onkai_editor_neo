@@ -18,11 +18,12 @@ namespace ChartRecord
 	};
 
 	void Start();
-	void Stop();
 	int Stop(const Frame& f, std::vector<Note>& notes);
 	bool IsRecording();
+	bool DrawButton(float size);	//ボタンを描く
+	bool ConsumeClick();	//ボタンが押されていたらtrueを返す。絵を変えるために大切
 
-	void Update(const Frame& f);
+	int Update(const Frame& f, std::vector<Note>& notes);
 
 	constexpr float kLong = 0.5f;	//これより長く押してたらロングと認識
 }

@@ -61,6 +61,7 @@ static int   g_BoxLane0 = 0, g_BoxLane1 = 5;	// 選んだレーンの範囲
 static float g_BoxStartTime = 0.0f;		// ドラッグを始めた時刻
 static int   g_BoxStartLane = 0;		// ドラッグを始めたレーン
 
+
 // ── 選ぶ（M：投げ縄）・まとめて動かす・コピー（Ctrl+C）・貼る（Ctrl+V）──
 //   選んでいるノーツは Note::selected が true。番号で覚えないので、並べ替えても選んだノーツがずれない
 static std::vector<ImVec2> g_LassoPts;		// 投げ縄の点（x = 画面の x、y = 時刻）。時刻で覚えると、スクロールしても線がずれない
@@ -1351,22 +1352,28 @@ void Game::Update(DX::StepTimer const& timer)
             };
         f.ctx.travelSec = std::max(g_minTravelTime, g_approachBeats * f.ctx.SecPerBeat());
 
-        ChartRecord::Update(f);
-
+        int placed = ChartRecord::Update(f, notes);
         //R押したらスタート
-        if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_R))
+        if (placed > 0)
+        {
+            g_chartStatusMessage = "Recorded " + std::to_string(placed) + " notes";
+            g_chartStatusIsError = false;
+        }
+
+        if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_R, false))
         {
             if (!ChartRecord::IsRecording())
             {
                 ChartRecord::Start();
+                g_chartStatusMessage = "Record mode ON (Space = play and record)";
             }
             else
             {
                 std::vector<Note>& target = (bgmstate == BGMstate::play) ? originalNotes : notes;
                 int n = ChartRecord::Stop(f, target);
-                g_chartStatusMessage = "Recorded" + std::to_string(n) + "notes";
-                g_chartStatusIsError = false;
+                g_chartStatusMessage = "Record mode OFF (recorded " + std::to_string(n) + " notes)";
             }
+            g_chartStatusIsError = false;
         }
     }
 
