@@ -1,4 +1,4 @@
-#include "pch.h"
+﻿#include "pch.h"
 #include "ChartRecord.h"
 #include "imgui.h"
 #include "EditorShell.h"
@@ -17,7 +17,7 @@ namespace
 	LaneHold g_Hold[6];
 	bool g_Recording = false;
 	bool g_WasPlaying = false;
-	bool g_ClickRequested = false;	//�{�^���������ꂽ��ς���
+	bool g_ClickRequested = false;	//ボタンが押されたら変える
 
 	struct TakeNote { int lane; float rawStart; float rawEnd; };
 	std::vector<TakeNote> g_Take;
@@ -37,7 +37,7 @@ namespace
 
 	int Commit(const ChartRecord::Frame& f, std::vector<Note>& notes)
 	{
-		// �������܂܎~�߂������A�����ŗ��������Ƃɂ���
+		// 押したまま止めた分も、ここで離したことにする
 		for (int lane = 0; lane < 6; lane++)
 		{
 			if (!g_Hold[lane].down) continue;
@@ -46,23 +46,13 @@ namespace
 		}
 		if (g_Take.empty()) return 0;
 
-		if (!g_Recording) return 0;
-		g_Recording = false;
-
-		for (int lane = 0; lane < 6; lane++)
-		{
-			if (!g_Hold[lane].down) continue;
-			g_Take.push_back({ lane,g_Hold[lane].startTime,RawTime(f) });
-			g_Hold[lane].down = false;
-		}
-		if (g_Take.empty())return 0;
 		std::vector<float> diffs;
 		if (f.snap)
 			for (const auto& t : g_Take) diffs.push_back(t.rawStart - f.snap(t.rawStart));
 
 		const float bias = Median(diffs);
 
-		//�x��������Ēu��
+		//遅れを引いて置く
 		const float longSec = ChartRecord::kLong * f.ctx.SecPerBeat();
 		int placed = 0;
 		for (const auto& t : g_Take)
@@ -96,6 +86,7 @@ namespace ChartRecord
 		g_Recording = true;
 		for (auto& h : g_Hold) h = LaneHold();
 		g_Take.clear();
+		g_ClickRequested = false;
 	}
 
 	bool IsRecording()
@@ -103,14 +94,23 @@ namespace ChartRecord
 		return g_Recording;
 	}
 
+	// ●（rec.png）／‖（rec_on.png）のボタン。押されたら印を付けるだけ（切りかえは Game::Update が ConsumeClick で受け取って行う）
+	//   Stop には Frame（今の時間や MakeNote 用の情報）が要るが、それは Update の中で作っているので、ここでは切りかえない
 	bool DrawButton(float size)
 	{
-		return false;
+		const char* icon = g_Recording ? "rec_on" : "rec";
+		const char* tip = g_Recording ? u8"収録をやめる (R)" : u8"収録モード (R)\nスペースで再生しながら S D F J K L で叩くと、ノーツが置かれる";
+		// 絵が見つからない時は「REC」という文字のボタンになる。収録モードの間は押されている色にする
+		bool clicked = EditorShell::IconButton("RecordButton", icon, "REC", size, g_Recording, tip);
+		if (clicked) g_ClickRequested = true;
+		return clicked;
 	}
 
 	bool ConsumeClick()
 	{
-		return false;
+		bool c = g_ClickRequested;
+		g_ClickRequested = false;
+		return c;
 	}
 
 	int Update(const Frame& f, std::vector<Note>& notes)
@@ -138,9 +138,11 @@ namespace ChartRecord
 				}
 			}
 		}
-		if (g_WasPlaying && !f.playing)
+		// スペースで止めた（再生 → 止まる に変わった）：叩いた分を置いて、収録モードも終わる（‖ → ● に戻る）
+		if (g_Recording && g_WasPlaying && !f.playing)
 		{
 			placed = Commit(f, notes);
+			g_Recording = false;
 		}
 		g_WasPlaying = f.playing;
 		return placed;

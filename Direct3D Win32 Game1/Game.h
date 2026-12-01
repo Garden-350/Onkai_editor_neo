@@ -329,10 +329,6 @@ private:
     float m_newBeamHitTime = 1.5f;
     //ビームが出るところ（今は敵の位置から）
     DirectX::SimpleMath::Vector3 enemyPos = { 0.0f, 50.0f, 500.0f };
-    //クワッド描画用ヘルパー関数　宣言
-    void DrawThickBeam(const DirectX::SimpleMath::Vector3& from,
-        const DirectX::SimpleMath::Vector3& to,
-        float thickness, DirectX::XMVECTORF32 color);
 
     void DrawThickBeam(const DirectX::SimpleMath::Vector3& from,
         const DirectX::SimpleMath::Vector3& to,

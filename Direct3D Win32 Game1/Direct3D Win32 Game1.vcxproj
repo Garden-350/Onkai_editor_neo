@@ -191,8 +191,10 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="AdxMusic.h" />
+    <ClInclude Include="ChartCamera.h" />
     <ClInclude Include="ChartExtras.h" />
     <ClInclude Include="ChartGimmicks.h" />
+    <ClInclude Include="ChartLanes.h" />
     <ClInclude Include="ChartRecord.h" />
     <ClInclude Include="DeviceResources.h" />
     <ClInclude Include="EditorShell.h" />
@@ -228,6 +230,7 @@
     </ClInclude>
     <ClInclude Include="json.hpp" />
     <ClInclude Include="LabAudio.h" />
+    <ClInclude Include="LaneShow.h" />
     <ClInclude Include="LatencyLab.h" />
     <ClInclude Include="Note.h" />
     <ClInclude Include="NoteModel.h" />
@@ -239,8 +242,10 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AdxMusic.cpp" />
+    <ClCompile Include="ChartCamera.cpp" />
     <ClCompile Include="ChartExtras.cpp" />
     <ClCompile Include="ChartGimmicks.cpp" />
+    <ClCompile Include="ChartLanes.cpp" />
     <ClCompile Include="ChartRecord.cpp" />
     <ClCompile Include="DeviceResources.cpp" />
     <ClCompile Include="EditorShell.cpp" />

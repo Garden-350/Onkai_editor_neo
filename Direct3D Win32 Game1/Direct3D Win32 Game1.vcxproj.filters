@@ -11,6 +11,24 @@
     <Filter Include="imGui">
       <UniqueIdentifier>{c1852466-7627-4fc7-b23b-9acf632f0020}</UniqueIdentifier>
     </Filter>
+    <Filter Include="music">
+      <UniqueIdentifier>{b548c35c-802d-4c61-8ee0-126e3d8e3725}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="gimmick">
+      <UniqueIdentifier>{4d3b7887-ef66-4a9b-af3b-e84b432219c5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="record">
+      <UniqueIdentifier>{e027e3aa-19f0-4350-8e3e-9ef3f60b0806}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="window">
+      <UniqueIdentifier>{0b764969-4f6e-433d-a165-d12fdd1d5867}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="load">
+      <UniqueIdentifier>{9d39c4e9-7846-4784-8669-0f678c44e0d8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="note">
+      <UniqueIdentifier>{69a07b27-859f-4880-93eb-8be9b418bfe2}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -48,23 +66,60 @@
     <ClInclude Include="ImGui\imstb_truetype.h">
       <Filter>imGui</Filter>
     </ClInclude>
-    <ClInclude Include="Note.h" />
-    <ClInclude Include="sound.h" />
     <ClInclude Include="json.hpp">
       <Filter>Assets</Filter>
     </ClInclude>
-    <ClInclude Include="NoteModel.h" />
-    <ClInclude Include="FbxModel.h" />
-    <ClInclude Include="PatternTool.h" />
-    <ClInclude Include="ChartExtras.h" />
-    <ClInclude Include="EditorShell.h" />
-    <ClInclude Include="NotePalette.h" />
-    <ClInclude Include="FileBrowser.h" />
-    <ClInclude Include="AdxMusic.h" />
-    <ClInclude Include="LabAudio.h" />
-    <ClInclude Include="LatencyLab.h" />
-    <ClInclude Include="ChartGimmicks.h" />
-    <ClInclude Include="ChartRecord.h" />
+    <ClInclude Include="AdxMusic.h">
+      <Filter>music</Filter>
+    </ClInclude>
+    <ClInclude Include="ChartExtras.h">
+      <Filter>gimmick</Filter>
+    </ClInclude>
+    <ClInclude Include="ChartGimmicks.h">
+      <Filter>gimmick</Filter>
+    </ClInclude>
+    <ClInclude Include="ChartRecord.h">
+      <Filter>record</Filter>
+    </ClInclude>
+    <ClInclude Include="EditorShell.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="FbxModel.h">
+      <Filter>load</Filter>
+    </ClInclude>
+    <ClInclude Include="FileBrowser.h">
+      <Filter>load</Filter>
+    </ClInclude>
+    <ClInclude Include="LabAudio.h">
+      <Filter>music</Filter>
+    </ClInclude>
+    <ClInclude Include="LatencyLab.h">
+      <Filter>music</Filter>
+    </ClInclude>
+    <ClInclude Include="sound.h">
+      <Filter>music</Filter>
+    </ClInclude>
+    <ClInclude Include="NotePalette.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="PatternTool.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="Note.h">
+      <Filter>note</Filter>
+    </ClInclude>
+    <ClInclude Include="NoteModel.h">
+      <Filter>note</Filter>
+    </ClInclude>
+    <ClInclude Include="LaneShow.h">
+      <Filter>gimmick</Filter>
+    </ClInclude>
+    <ClInclude Include="ChartCamera.h">
+      <Filter>gimmick</Filter>
+    </ClInclude>
+    <ClInclude Include="ChartLanes.h">
+      <Filter>window</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
@@ -97,20 +152,54 @@
     <ClCompile Include="ImGui\imgui_widgets.cpp">
       <Filter>imGui</Filter>
     </ClCompile>
-    <ClCompile Include="Note.cpp" />
-    <ClCompile Include="sound.cpp" />
-    <ClCompile Include="NoteModel.cpp" />
-    <ClCompile Include="FbxModel.cpp" />
-    <ClCompile Include="PatternTool.cpp" />
-    <ClCompile Include="ChartExtras.cpp" />
-    <ClCompile Include="EditorShell.cpp" />
-    <ClCompile Include="NotePalette.cpp" />
-    <ClCompile Include="FileBrowser.cpp" />
-    <ClCompile Include="AdxMusic.cpp" />
-    <ClCompile Include="LabAudio.cpp" />
-    <ClCompile Include="LatencyLab.cpp" />
-    <ClCompile Include="ChartGimmicks.cpp" />
-    <ClCompile Include="ChartRecord.cpp" />
+    <ClCompile Include="AdxMusic.cpp">
+      <Filter>music</Filter>
+    </ClCompile>
+    <ClCompile Include="ChartCamera.cpp">
+      <Filter>gimmick</Filter>
+    </ClCompile>
+    <ClCompile Include="ChartExtras.cpp">
+      <Filter>gimmick</Filter>
+    </ClCompile>
+    <ClCompile Include="ChartGimmicks.cpp">
+      <Filter>gimmick</Filter>
+    </ClCompile>
+    <ClCompile Include="ChartRecord.cpp">
+      <Filter>record</Filter>
+    </ClCompile>
+    <ClCompile Include="EditorShell.cpp">
+      <Filter>window</Filter>
+    </ClCompile>
+    <ClCompile Include="FbxModel.cpp">
+      <Filter>load</Filter>
+    </ClCompile>
+    <ClCompile Include="FileBrowser.cpp">
+      <Filter>load</Filter>
+    </ClCompile>
+    <ClCompile Include="LabAudio.cpp">
+      <Filter>music</Filter>
+    </ClCompile>
+    <ClCompile Include="LatencyLab.cpp">
+      <Filter>music</Filter>
+    </ClCompile>
+    <ClCompile Include="sound.cpp">
+      <Filter>music</Filter>
+    </ClCompile>
+    <ClCompile Include="NotePalette.cpp">
+      <Filter>window</Filter>
+    </ClCompile>
+    <ClCompile Include="PatternTool.cpp">
+      <Filter>window</Filter>
+    </ClCompile>
+    <ClCompile Include="Note.cpp">
+      <Filter>note</Filter>
+    </ClCompile>
+    <ClCompile Include="NoteModel.cpp">
+      <Filter>note</Filter>
+    </ClCompile>
+    <ClCompile Include="ChartLanes.cpp">
+      <Filter>window</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="resource.rc" />

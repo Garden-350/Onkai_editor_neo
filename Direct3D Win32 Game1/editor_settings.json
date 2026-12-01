@@ -4,6 +4,16 @@
       "alpha": 0.3400000035762787,
       "fit": 0,
       "path": "asset/Long(kari).jpg"
+    },
+    "ノーツ": {
+      "alpha": 0.800000011920929,
+      "fit": 0,
+      "path": "C:/Users/mawar/Desktop/3Dゲーム作成1/assets/model/cylinder/grass.jpg"
+    },
+    "ノーツ一覧###Note Hierarchy": {
+      "alpha": 0.3499999940395355,
+      "fit": 0,
+      "path": "C:/Users/mawar/Desktop/3Dゲーム作成1/assets/model/cylinder/grass.jpg"
     }
   }
 }

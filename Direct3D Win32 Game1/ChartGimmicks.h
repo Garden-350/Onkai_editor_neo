@@ -11,13 +11,17 @@ struct ImDrawList;
 
 struct EditorGimmick
 {
+	unsigned lanes = 0x3Fu;	// かかるレーン（ビット）：1 番目のビット=S, 
 	std::string type = "speed";
 	float start = 0.0f;		// 始まり（秒）
 	float end = 0.0f;		// 終わり（秒）
 	float easeIn = 0.5f;	// 入り（拍）
 	float easeOut = 0.5f;	// 抜け（拍）
 	float speed = 1.0f;		// speed：1=普通 0.5=半分 0=止まる -1=同じ速さで逆
-	float from = -0.3f;		// rise（下から戻る）：始まりの瞬間の距離の倍率。-0.3=判定円の少し下
+	float from = -0.5f;		// rise（下から戻る）：始まりの瞬間の距離の倍率。-0.3=判定円の少し下
+	float height = 1.0f;
+	float wait = 0.5f;
+	bool HasLane(int lane) const { return lane >= 0 && lane < 32 && ((lanes >> lane) & 1u) != 0u; }
 };
 
 namespace ChartGimmicks
@@ -37,6 +41,7 @@ namespace ChartGimmicks
 		ImDrawList* draw = nullptr;
 		float laneX0 = 0, laneX1 = 0;	// レーンの所（選んだ演出の始まりの線・色、置く前の線を出す）
 		float colX0 = 0, colX1 = 0;		// 演出の列
+		int laneCount = 6;
 		float yTop = 0, yBottom = 0;
 		bool hovered = false;			// 譜面の上にマウスがあるか
 		std::function<float(float)> timeToY;

@@ -10,7 +10,6 @@ using nlohmann::json;
 
 namespace
 {
-	// ---- 種類（ボタン）：逆走〜速くする は type "speed"（速さの最初の値が違うだけ）、下から戻る は "rise" ----
 	struct Kind
 	{
 		const char* label;		// ボタンの名前
@@ -24,7 +23,7 @@ namespace
 		{ u8"低速",       "speed",  0.5f, IM_COL32(240, 190,  90, 255) },
 		{ u8"止める",     "speed",  0.0f, IM_COL32(170, 170, 185, 255) },
 		{ u8"速くする",   "speed",  2.0f, IM_COL32(110, 200, 240, 255) },
-		//{ u8"下から戻る", "rise",   1.0f, IM_COL32(200, 130, 240, 255) },	// 始まりの瞬間に判定円の下へ集まって、勢いよく元の位置へ
+		{ u8"下から戻る", "rise",   1.0f, IM_COL32(200, 130, 240, 255) },	// 始まりの瞬間に判定円の下へ集まって、勢いよく元の位置へ
 	};
 	constexpr int kKindCount = (int)(sizeof(kKinds) / sizeof(kKinds[0]));
 
@@ -46,13 +45,12 @@ namespace
 	int g_PlaceKind = -1;					//置く種類（-1 = 置かない）。ボタンで選ぶ
 	std::string g_Message;					//なんかあったら出すメッセージ　重なってるとか
 
-	//演出ノーツのドラッグ：頭をつかむと丸ごと動く、尾をつかむと長さが変わる（ロングと同じ）
-	enum class Drag { None, Move, Tail };
+	//演出のドラッグ：帯の真ん中をつかむと丸ごと動く、頭・尾の端をつかむとそこだけ動く（ロングと同じ）
+	enum class Drag { None, Move, Head, Tail };	// Move=帯の真ん中で丸ごと Head=頭（始まり） Tail=尾の端（終わり）
 	Drag g_Drag = Drag::None;
 	int g_DragIndex = -1;
 	float g_DragGrab = 0.0f;				//つかんだ所と頭の時刻の差（丸ごと動かす時）
 
-	constexpr float kHeadH = 14.0f;			//頭（ノーツの形）の高さ px
 
 	//時間
 	float BeatSec(const EditorTimeInfo& t) { return (t.bpm > 0.0f) ? 60.0f / t.bpm : 0.5f; }
@@ -72,14 +70,38 @@ namespace
 		return buf;
 	}
 
-	// 同じ type の演出と重なるか（skip は自分）。速さ同士・下から戻る同士は重ねない
-	bool Overlaps(float a, float b, int skip, const std::string& type)
+	constexpr int kLaneCount = 6;
+	const char* const kLaneNames[kLaneCount] = { "S", "D", "F", "J", "K", "L" };
+	constexpr unsigned kAllLanes = (1u << kLaneCount) - 1u;	// 0b111111 = 全レーン
+
+	// "SDF" のような文字にする（全部なら「全レーン」）
+	std::string LanesText(unsigned lanes)
+	{
+		if ((lanes & kAllLanes) == kAllLanes) return u8"全レーン";
+		std::string s;
+		for (int l = 0; l < kLaneCount; l++)
+			if ((lanes >> l) & 1u) s += kLaneNames[l];
+		return s;
+	}
+
+	// 帯をレーンの中のどこに出すか（種類ごとに横に並べる。速さ=0 一番右、下から戻る=1、増殖=2）
+	int TypeSlot(const std::string& type)
+	{
+		if (type == "speed") return 0;
+		if (type == "rise") return 1;
+		if (type == "multiply") return 2;
+		return 3;
+	}
+
+	// 同じ type で、同じレーンにかかる演出と重なるか（skip は自分）。違うレーンなら重ねてよい
+	bool Overlaps(float a, float b, int skip, const std::string& type, unsigned lanes)
 	{
 		for (int i = 0; i < (int)g_Items.size(); i++)
 		{
 			if (i == skip) continue;
 			const auto& g = g_Items[i];
 			if (g.type != type) continue;
+			if ((g.lanes & lanes) == 0u) continue;	// かかるレーンが 1 本もかぶらない
 			if (a < g.end - 0.0001f && b > g.start + 0.0001f) return true;
 		}
 		return false;
@@ -94,14 +116,14 @@ namespace
 		g_Selected = -1;
 		if (has)
 			for (int i = 0; i < (int)g_Items.size(); i++)
-				if (g_Items[i].start == sel.start && g_Items[i].end == sel.end) { g_Selected = i; break; }
+				if (g_Items[i].start == sel.start && g_Items[i].end == sel.end && g_Items[i].type == sel.type && g_Items[i].lanes == sel.lanes) { g_Selected = i; break; }
 	}
 
 	// 置いた時の長さ（秒）：下から戻る は 1 拍（勢いよく）、ほかは 1 小節
 	float DefaultLen(int kind, const EditorTimeInfo& t)
 	{
+		(void)kind;
 		float spb = BeatSec(t);
-		if (std::string(kKinds[kind].type) == "rise") return spb;
 		return spb * (float)std::max(1, t.beatsPerMeasure);
 	}
 
@@ -148,7 +170,21 @@ namespace ChartGimmicks
 			g.easeIn = e.value("easeIn", 0.5f);
 			g.easeOut = e.value("easeOut", 0.5f);
 			g.speed = e.value("speed", 1.0f);
+			g.height = e.value("hight", 1.0f);
+			g.wait = e.value("wait", 0.5f);
 			g.from = e.value("from", -0.3f);
+			// かかるレーン："lanes":[0,1,2]。書いていなければ全レーン（前の譜面もそのまま読める）
+			if (e.contains("lanes") && e["lanes"].is_array())
+			{
+				g.lanes = 0u;
+				for (const auto& l : e["lanes"])
+				{
+					if (!l.is_number_integer()) continue;
+					int lane = l.get<int>();
+					if (lane >= 0 && lane < kLaneCount) g.lanes |= 1u << lane;
+				}
+				if (g.lanes == 0u) continue;	// レーンが 1 本もない演出は読まない
+			}
 			if (g.end > g.start) g_Items.push_back(g);
 		}
 		SortKeepSelection();
@@ -167,6 +203,14 @@ namespace ChartGimmicks
 			else
 				e = { { "type", g.type }, { "start", g.start }, { "end", g.end },
 					{ "easeIn", g.easeIn }, { "easeOut", g.easeOut }, { "speed", g.speed } };
+			// 全レーンの時は書かない（ゲームは "lanes" が無ければ全レーン）
+			if ((g.lanes & kAllLanes) != kAllLanes)
+			{
+				json lanes = json::array();
+				for (int l = 0; l < kLaneCount; l++)
+					if ((g.lanes >> l) & 1u) lanes.push_back(l);
+				e["lanes"] = lanes;
+			}
 			file << e.dump() << (i + 1 < g_Items.size() ? ",\n" : "\n");
 		}
 		file << "]";
@@ -188,7 +232,7 @@ namespace ChartGimmicks
 		if (g_PlaceKind >= 0 && ImGui::IsKeyPressed(ImGuiKey_Escape)) g_PlaceKind = -1;
 
 		// ---- 種類のボタン ----
-		ImGui::SeparatorText(u8"置く（種類を選んで、譜面の右の列をクリック）");
+		ImGui::SeparatorText(u8"置く（種類を選んで、レーンをクリック。Shift＋クリックで全レーン）");
 		for (int k = 0; k < kKindCount; k++)
 		{
 			if (k > 0) ImGui::SameLine();
@@ -205,10 +249,10 @@ namespace ChartGimmicks
 			ImGui::PopStyleColor(3);
 		}
 		if (g_PlaceKind >= 0)
-			ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), u8"＞ 列をクリックすると【%s】の演出ノーツを置きます（Esc でやめる）", kKinds[g_PlaceKind].label);
+			ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), u8"＞ レーンをクリックすると、そのレーンに【%s】を置きます（Esc・右クリックでやめる）", kKinds[g_PlaceKind].label);
 		else
-			ImGui::TextDisabled(u8"頭をドラッグ：丸ごと動かす　尾をドラッグ：長さ　右クリック：消す");
-		ImGui::TextDisabled(u8"演出ノーツが判定ラインを通った所で、演出が始まります（本番では見えません）");
+			ImGui::TextDisabled(u8"帯の頭：始まり　尾の端：終わり　真ん中：丸ごと動かす　右クリック：そのレーンから外す");
+		ImGui::TextDisabled(u8"帯の頭が判定ラインを通った所で始まり、尾の端で終わります。かかるのは帯があるレーンだけ（本番では見えません）");
 		if (!g_Message.empty())
 			ImGui::TextDisabled("%s", g_Message.c_str());
 
@@ -222,10 +266,10 @@ namespace ChartGimmicks
 			int k = KindOf(g);
 			char row[160];
 			if (g.type == "rise")
-				sprintf_s(row, u8"%s  %s 〜 %s###gim%d", kKinds[k].label,
+				sprintf_s(row, u8"%s [%s]  %s 〜 %s###gim%d", kKinds[k].label, LanesText(g.lanes).c_str(),
 					BarBeat(t, g.start).c_str(), BarBeat(t, g.end).c_str(), i);
 			else
-				sprintf_s(row, u8"%s  %s 〜 %s  （×%.2f）###gim%d", kKinds[k].label,
+				sprintf_s(row, u8"%s [%s]  %s 〜 %s  （×%.2f）###gim%d", kKinds[k].label, LanesText(g.lanes).c_str(),
 					BarBeat(t, g.start).c_str(), BarBeat(t, g.end).c_str(), g.speed, i);
 			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kKinds[k].color));
 			if (ImGui::Selectable(row, g_Selected == i)) g_Selected = (g_Selected == i) ? -1 : i;
@@ -239,15 +283,44 @@ namespace ChartGimmicks
 			ImGui::SeparatorText(u8"選んでいる演出");
 			ImGui::PushItemWidth(150);
 
+			// かかるレーン（チェックで足す・外す。1 本は残す）
+			ImGui::TextUnformatted(u8"かかるレーン");
+			for (int l = 0; l < kLaneCount; l++)
+			{
+				ImGui::SameLine();
+				bool on = ((g.lanes >> l) & 1u) != 0u;
+				ImGui::PushID(l);
+				if (ImGui::Checkbox(kLaneNames[l], &on))
+				{
+					unsigned nl = on ? (g.lanes | (1u << l)) : (g.lanes & ~(1u << l));
+					if (nl == 0u) g_Message = u8"レーンは 1 本は残してください";
+					else if (Overlaps(g.start, g.end, g_Selected, g.type, nl)) g_Message = u8"そのレーンには同じ種類の演出があります";
+					else g.lanes = nl;
+				}
+				ImGui::PopID();
+			}
+			ImGui::SameLine();
+			if (ImGui::SmallButton(u8"全部"))
+			{
+				if (Overlaps(g.start, g.end, g_Selected, g.type, kAllLanes)) g_Message = u8"ほかのレーンに同じ種類の演出があります";
+				else g.lanes = kAllLanes;
+			}
+
 			const bool isRise = (g.type == "rise");
 			if (isRise)
 			{
-				float from = g.from;
-				if (ImGui::DragFloat(u8"始まりの深さ", &from, 0.01f, -0.35f, 0.9f, "%.2f"))
-					g.from = std::clamp(from, -0.35f, 0.9f);
+				// 範囲の中のタップ 1 つずつに：下からすっと上がる → 待つ → 普通に落ちる（叩く時刻は変わらない）
+				ImGui::DragFloat(u8"高さ（秒）", &g.height, 0.01f, 0.1f, 5.0f, "%.2f");
 				ImGui::SameLine();
-				ImGui::TextDisabled(u8"（-0.3=判定円の少し下 0=判定円 0.5=半分の所）");
-				ImGui::TextDisabled(u8"始まりの瞬間、見えているノーツがここに集まり、長さの間に元の位置へ戻る");
+				ImGui::TextDisabled(u8"叩く何秒前の高さまで上がるか（%.2f 拍）", g.height / BeatSec(t));
+				ImGui::DragFloat(u8"待つ（秒）", &g.wait, 0.01f, 0.0f, 5.0f, "%.2f");
+				ImGui::SameLine();
+				ImGui::TextDisabled(u8"上がった所で止まっている時間（%.2f 拍）", g.wait / BeatSec(t));
+				g.height = std::clamp(g.height, 0.1f, 5.0f);
+				g.wait = std::clamp(g.wait, 0.0f, 5.0f);
+				ImGui::TextDisabled(u8"叩く %.2f 秒前に下から上がって、%.2f 秒待って、%.2f 秒かけて落ちてくる",
+					g.height + g.wait + 0.15f, g.wait, g.height);
+				ImGui::TextDisabled(u8"かかるのは、範囲（帯の頭〜尾の端）の中で叩くタップだけ（ロング・フリックは今まで通り）");
 			}
 			else
 			{
@@ -267,12 +340,12 @@ namespace ChartGimmicks
 			{
 				float ns = t.offset + sBeat * spb;
 				float len = g.end - g.start;
-				if (!Overlaps(ns, ns + len, g_Selected, g.type) && ns >= 0.0f) { g.start = ns; g.end = ns + len; }
+				if (!Overlaps(ns, ns + len, g_Selected, g.type, g.lanes) && ns >= 0.0f) { g.start = ns; g.end = ns + len; }
 			}
 			if (ImGui::DragFloat(u8"長さ（拍）", &lenBeats, 0.25f, 0.25f, 10000.0f, "%.2f"))
 			{
 				float ne = g.start + std::max(0.25f, lenBeats) * spb;
-				if (!Overlaps(g.start, ne, g_Selected, g.type)) g.end = ne;
+				if (!Overlaps(g.start, ne, g_Selected, g.type, g.lanes)) g.end = ne;
 			}
 			if (!isRise)	// 下から戻る は入り・抜けを使わない（長さの間ずっと戻り続ける）
 			{
@@ -318,70 +391,107 @@ namespace ChartGimmicks
 	}
 
 	// ============================================================
-	// 譜面の上：演出ノーツ（頭 = 始まり、尾 = 終わり）を描く・置く・選ぶ・動かす
+	// 譜面の上：演出を、かかるレーンの右の端に「細い帯」で描く・置く・選ぶ・動かす
+	//   帯の頭（四角）= 始まり、帯の尾の端 = 終わり。ロングノーツと同じ見方
+	//   頭をドラッグ：始まりだけ　尾の端をドラッグ：終わりだけ　帯の真ん中をドラッグ：丸ごと
+	//   右クリック：そのレーンから外す（最後の 1 本なら演出ごと消す）
+	//   種類を選んでいる時：レーンをクリックでそのレーンに置く。Shift＋クリックで全レーン
 	// ============================================================
 	bool DrawTimeline(const TimelineView& v, const EditorTimeInfo& t)
 	{
 		if (!v.draw || !v.timeToY || !v.yToTime) return false;
 		ImDrawList* draw = v.draw;
 		const ImVec2 mouse = ImGui::GetMousePos();
-		const bool inCol = v.hovered && mouse.x >= v.colX0 && mouse.x <= v.colX1 && mouse.y >= v.yTop && mouse.y <= v.yBottom;
+		const bool inLanes = v.hovered && mouse.x >= v.laneX0 && mouse.x < v.laneX1 && mouse.y >= v.yTop && mouse.y <= v.yBottom;
 		auto snap = [&](float s) { return v.snap ? v.snap(s) : s; };
 		const float spb = BeatSec(t);
 		const float minLen = spb * 0.25f;
-		const float cx = (v.colX0 + v.colX1) * 0.5f;
-		const float headHalfW = (v.colX1 - v.colX0) * 0.5f - 3.0f;	// 頭の半分の幅
-		const float tailHalfW = headHalfW * 0.45f;						// 尾（胴）の半分の幅
+		const int laneCount = std::clamp(v.laneCount, 1, kLaneCount);
+		const float laneW = (v.laneX1 - v.laneX0) / (float)laneCount;
+		constexpr float kStripW = 8.0f;		// 帯の幅 px
+		constexpr float kStripGap = 3.0f;	// 帯と帯・帯とレーンの端のすき間 px
+		constexpr float kHeadH = 8.0f;		// 頭（始まり）の四角の高さ px
+		constexpr float kGrab = 5.0f;		// 頭・尾の端をつかめる上下の幅 px
 
-		// ---- 列の背景 ----
-		draw->AddRectFilled(ImVec2(v.colX0, v.yTop), ImVec2(v.colX1, v.yBottom), IM_COL32(26, 24, 34, 255));
-		draw->AddLine(ImVec2(v.colX0, v.yTop), ImVec2(v.colX0, v.yBottom), IM_COL32(80, 70, 100, 160));
+		// レーン lane の、種類の場所 slot の帯の左右の x（レーンの右の端から、種類ごとに左へ並べる）
+		auto stripX = [&](int lane, int slot, float& x0, float& x1)
+			{
+				x1 = v.laneX0 + laneW * (float)(lane + 1) - kStripGap - (kStripW + kStripGap) * (float)slot;
+				x0 = x1 - kStripW;
+			};
+		// つかむ所の強さ：頭 > 尾の端 > 帯の真ん中（重なっていたら強い方）
+		auto rank = [](Drag d) { return d == Drag::Head ? 3 : d == Drag::Tail ? 2 : d == Drag::Move ? 1 : 0; };
+		const int mouseLane = std::clamp((int)((mouse.x - v.laneX0) / laneW), 0, laneCount - 1);
 
-		// ---- 演出ノーツ ----
+		draw->PushClipRect(ImVec2(v.laneX0, v.yTop), ImVec2(v.laneX1, v.yBottom), true);
+
+		// ---- 演出 ----
 		int hoverIndex = -1;
+		int hoverLane = -1;
 		Drag hoverPart = Drag::None;
 		for (int i = 0; i < (int)g_Items.size(); i++)
 		{
 			const auto& g = g_Items[i];
 			float yS = v.timeToY(g.start), yE = v.timeToY(g.end);	// 時間が上へ進むので yE < yS
-			if (yS + kHeadH < v.yTop || yE - 4.0f > v.yBottom) continue;
-			ImU32 c = kKinds[KindOf(g)].color;
-			bool sel = (i == g_Selected);
+			if (yS + kHeadH < v.yTop || yE - kHeadH > v.yBottom) continue;
+			const int k = KindOf(g);
+			const ImU32 c = kKinds[k].color;
+			const bool sel = (i == g_Selected);
+			const int slot = TypeSlot(g.type);
+			const float yIn = v.timeToY(std::min(g.end, g.start + g.easeIn * spb));		// 入りが終わる所
+			const float yOut = v.timeToY(std::max(g.start, g.end - g.easeOut * spb));	// 抜けが始まる所
+			bool labelDone = false;
 
-			// 尾（胴）：入り・抜けの所は薄く
-			float yIn = v.timeToY(std::min(g.end, g.start + g.easeIn * spb));
-			float yOut = v.timeToY(std::max(g.start, g.end - g.easeOut * spb));
-			draw->AddRectFilled(ImVec2(cx - tailHalfW, yE), ImVec2(cx + tailHalfW, yS), WithAlpha(c, sel ? 110 : 70));
-			if (yIn > yOut) draw->AddRectFilled(ImVec2(cx - tailHalfW, yOut), ImVec2(cx + tailHalfW, yIn), WithAlpha(c, sel ? 200 : 150));
-			// 尾の端（終わり）
-			draw->AddRectFilled(ImVec2(cx - headHalfW * 0.8f, yE - 2.0f), ImVec2(cx + headHalfW * 0.8f, yE + 2.0f), WithAlpha(c, 230), 1.0f);
-
-			// 頭（ノーツの形）：判定ラインの所に来たら演出が始まる
-			ImVec2 hA(cx - headHalfW, yS - kHeadH * 0.5f), hB(cx + headHalfW, yS + kHeadH * 0.5f);
-			draw->AddRectFilled(hA, hB, WithAlpha(c, 255), 4.0f);
-			draw->AddRect(hA, hB, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(20, 20, 26, 200), 4.0f, 0, sel ? 2.0f : 1.0f);
-			const char* label = kKinds[KindOf(g)].label;
-			char first[8] = {};
-			int len = ((unsigned char)label[0] >= 0xE0) ? 3 : 1;	// UTF-8 の 1 文字
-			memcpy(first, label, len);
-			ImGui::SetWindowFontScale(0.75f);
-			ImVec2 ts = ImGui::CalcTextSize(first);
-			draw->AddText(ImVec2(cx - ts.x * 0.5f, yS - ts.y * 0.5f), IM_COL32(15, 15, 20, 255), first);
-			ImGui::SetWindowFontScale(1.0f);
-
-			// 選んでいる演出：始まりの所に、レーンをまたぐ線（ここを判定ラインが通ると始まる）と、区間のうっすらした色
-			if (sel)
+			for (int lane = 0; lane < laneCount; lane++)
 			{
-				draw->AddRectFilled(ImVec2(v.laneX0, yE), ImVec2(v.laneX1, yS), WithAlpha(c, 18));
-				draw->AddLine(ImVec2(v.laneX0, yS), ImVec2(v.laneX1, yS), WithAlpha(c, 200), 1.5f);
-			}
+				if (!g.HasLane(lane)) continue;
+				float x0, x1;
+				stripX(lane, slot, x0, x1);
 
-			// マウスが頭・尾の端・胴のどこか（頭を一番優先）
-			if (inCol)
-			{
-				if (std::fabs(mouse.y - yS) <= kHeadH * 0.5f + 2.0f) { hoverIndex = i; hoverPart = Drag::Move; }
-				else if (hoverPart != Drag::Move && std::fabs(mouse.y - yE) <= 5.0f) { hoverIndex = i; hoverPart = Drag::Tail; }
-				else if (hoverIndex < 0 && mouse.y <= yS && mouse.y >= yE) { hoverIndex = i; hoverPart = Drag::None; }	// 胴：選ぶだけ
+				// 選んでいる時：そのレーンに、始まりと終わりの線をうっすら（どこで始まってどこで終わるか）
+				if (sel)
+				{
+					float lx0 = v.laneX0 + laneW * (float)lane, lx1 = lx0 + laneW;
+					draw->AddLine(ImVec2(lx0, yS), ImVec2(lx1, yS), WithAlpha(c, 120), 1.5f);
+					draw->AddLine(ImVec2(lx0, yE), ImVec2(lx1, yE), WithAlpha(c, 80), 1.0f);
+				}
+
+				// 帯：入り・抜けの所はうすく、効いている所は濃く（下から戻るは入り・抜けを使わない）
+				draw->AddRectFilled(ImVec2(x0, yE), ImVec2(x1, yS), WithAlpha(c, sel ? 120 : 80));
+				if (g.type != "rise" && yIn > yOut)
+					draw->AddRectFilled(ImVec2(x0, yOut), ImVec2(x1, yIn), WithAlpha(c, sel ? 220 : 170));
+				// 尾の端（終わり）
+				draw->AddRectFilled(ImVec2(x0 - 2.0f, yE - 1.5f), ImVec2(x1 + 2.0f, yE + 1.5f), WithAlpha(c, 240));
+				// 頭（始まり）
+				ImVec2 hA(x0 - 2.0f, yS - kHeadH * 0.5f), hB(x1 + 2.0f, yS + kHeadH * 0.5f);
+				draw->AddRectFilled(hA, hB, WithAlpha(c, 255), 2.0f);
+				draw->AddRect(hA, hB, sel ? IM_COL32(255, 255, 255, 255) : IM_COL32(20, 20, 26, 200), 2.0f, 0, sel ? 2.0f : 1.0f);
+
+				// 選んでいる時：一番左のレーンの頭の左に、種類の名前
+				if (sel && !labelDone)
+				{
+					const char* label = kKinds[k].label;
+					ImVec2 ts = ImGui::CalcTextSize(label);
+					ImVec2 p(x0 - ts.x - 8.0f, yS - ts.y * 0.5f);
+					draw->AddRectFilled(ImVec2(p.x - 3.0f, p.y - 1.0f), ImVec2(p.x + ts.x + 3.0f, p.y + ts.y + 1.0f), IM_COL32(15, 15, 20, 200), 3.0f);
+					draw->AddText(p, WithAlpha(c, 255), label);
+					labelDone = true;
+				}
+
+				// マウス：この帯のどこにいるか
+				if (inLanes && mouse.x >= x0 - 3.0f && mouse.x <= x1 + 3.0f)
+				{
+					Drag part = Drag::None;
+					if (std::fabs(mouse.y - yS) <= kGrab) part = Drag::Head;
+					else if (std::fabs(mouse.y - yE) <= kGrab) part = Drag::Tail;
+					else if (mouse.y < yS && mouse.y > yE) part = Drag::Move;
+					if (part != Drag::None && rank(part) > rank(hoverPart))
+					{
+						hoverIndex = i;
+						hoverLane = lane;
+						hoverPart = part;
+					}
+				}
 			}
 		}
 
@@ -392,19 +502,26 @@ namespace ChartGimmicks
 			{
 				EditorGimmick& g = g_Items[g_DragIndex];
 				float mt = v.yToTime(mouse.y);
-				if (g_Drag == Drag::Move)
+				if (g_Drag == Drag::Move)		// 帯の真ん中：丸ごと
 				{
 					float len = g.end - g.start;
 					float ns = std::max(0.0f, snap(mt - g_DragGrab));
-					if (!Overlaps(ns, ns + len, g_DragIndex, g.type)) { g.start = ns; g.end = ns + len; }
+					if (!Overlaps(ns, ns + len, g_DragIndex, g.type, g.lanes)) { g.start = ns; g.end = ns + len; }
 					ImGui::SetTooltip(u8"始まり %s", BarBeat(t, g.start).c_str());
 				}
-				else
+				else if (g_Drag == Drag::Head)	// 頭：始まりだけ（終わりはそのまま）
+				{
+					float ns = std::max(0.0f, snap(mt));
+					if (ns < g.end - minLen + 0.0001f && !Overlaps(ns, g.end, g_DragIndex, g.type, g.lanes)) g.start = ns;
+					ImGui::SetTooltip(u8"始まり %s（%.2f 拍）", BarBeat(t, g.start).c_str(), (g.end - g.start) / spb);
+				}
+				else							// 尾の端：終わりだけ
 				{
 					float ne = snap(mt);
-					if (ne > g.start + minLen - 0.0001f && !Overlaps(g.start, ne, g_DragIndex, g.type)) g.end = ne;
+					if (ne > g.start + minLen - 0.0001f && !Overlaps(g.start, ne, g_DragIndex, g.type, g.lanes)) g.end = ne;
 					ImGui::SetTooltip(u8"終わり %s（%.2f 拍）", BarBeat(t, g.end).c_str(), (g.end - g.start) / spb);
 				}
+				ImGui::SetMouseCursor(g_Drag == Drag::Move ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_ResizeNS);
 			}
 			else
 			{
@@ -412,32 +529,43 @@ namespace ChartGimmicks
 				g_Drag = Drag::None;
 				SortKeepSelection();
 			}
+			draw->PopClipRect();
 			return true;
 		}
 
-		if (!inCol) return false;	// 列の外は、いつもの譜面の操作
+		if (!inLanes) { draw->PopClipRect(); return false; }
 
-		// ---- 列の上 ----
+		// 帯の上でもなく、置く種類も選んでいない → いつものノーツの操作
+		if (hoverIndex < 0 && g_PlaceKind < 0) { draw->PopClipRect(); return false; }
+
 		if (hoverPart == Drag::Move) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-		else if (hoverPart == Drag::Tail) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+		else if (hoverPart == Drag::Head || hoverPart == Drag::Tail) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
 
-		// 置く種類を選んでいる時：何もない所に、置いた時の形をうっすら出す
+		// 置く種類を選んでいる時：置いた時の形をうっすら出す（Shift を押している間は全レーン）
+		const unsigned placeLanes = ImGui::GetIO().KeyShift ? kAllLanes : (1u << mouseLane);
 		if (g_PlaceKind >= 0 && hoverIndex < 0)
 		{
 			float s = std::max(0.0f, snap(v.yToTime(mouse.y)));
 			float e = s + DefaultLen(g_PlaceKind, t);
 			ImU32 c = kKinds[g_PlaceKind].color;
 			float y0 = v.timeToY(s), y1 = v.timeToY(e);
-			draw->AddRectFilled(ImVec2(cx - tailHalfW, y1), ImVec2(cx + tailHalfW, y0), WithAlpha(c, 50));
-			draw->AddRectFilled(ImVec2(cx - headHalfW, y0 - kHeadH * 0.5f), ImVec2(cx + headHalfW, y0 + kHeadH * 0.5f), WithAlpha(c, 140), 4.0f);
-			draw->AddLine(ImVec2(v.laneX0, y0), ImVec2(v.laneX1, y0), WithAlpha(c, 120), 1.0f);
-			ImGui::SetTooltip(u8"%s：%s から %.0f 拍", kKinds[g_PlaceKind].label, BarBeat(t, s).c_str(), (e - s) / spb);
+			int slot = TypeSlot(kKinds[g_PlaceKind].type);
+			for (int lane = 0; lane < laneCount; lane++)
+			{
+				if (((placeLanes >> lane) & 1u) == 0u) continue;
+				float x0, x1;
+				stripX(lane, slot, x0, x1);
+				draw->AddRectFilled(ImVec2(x0, y1), ImVec2(x1, y0), WithAlpha(c, 70));
+				draw->AddRectFilled(ImVec2(x0 - 2.0f, y0 - kHeadH * 0.5f), ImVec2(x1 + 2.0f, y0 + kHeadH * 0.5f), WithAlpha(c, 150), 2.0f);
+			}
+			ImGui::SetTooltip(u8"%s：%s から %.0f 拍（%s）\nShift＋クリックで全レーン",
+				kKinds[g_PlaceKind].label, BarBeat(t, s).c_str(), (e - s) / spb, LanesText(placeLanes).c_str());
 		}
-		else if (hoverIndex >= 0 && hoverPart == Drag::None)
+		else if (hoverIndex >= 0)
 		{
 			const auto& g = g_Items[hoverIndex];
-			ImGui::SetTooltip(u8"%s\n%s 〜 %s\n頭をドラッグ：動かす　尾をドラッグ：長さ　右クリック：消す",
-				kKinds[KindOf(g)].label, BarBeat(t, g.start).c_str(), BarBeat(t, g.end).c_str());
+			ImGui::SetTooltip(u8"%s（%s）\n%s 〜 %s\n頭：始まり　尾の端：終わり　真ん中：丸ごと動かす\n右クリック：このレーンから外す",
+				kKinds[KindOf(g)].label, LanesText(g.lanes).c_str(), BarBeat(t, g.start).c_str(), BarBeat(t, g.end).c_str());
 		}
 
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
@@ -445,50 +573,56 @@ namespace ChartGimmicks
 			if (hoverIndex >= 0)
 			{
 				g_Selected = hoverIndex;
-				if (hoverPart != Drag::None)
-				{
-					g_DragIndex = hoverIndex;
-					g_Drag = hoverPart;
-					g_DragGrab = v.yToTime(mouse.y) - g_Items[hoverIndex].start;
-				}
+				g_DragIndex = hoverIndex;
+				g_Drag = hoverPart;
+				g_DragGrab = v.yToTime(mouse.y) - g_Items[hoverIndex].start;
 			}
 			else if (g_PlaceKind >= 0)
 			{
-				// 置く：決まった長さ（下から戻る は 1 拍、ほかは 1 小節）。後ろの同じ種類の演出とぶつかるなら、そこまで縮める
+				// 置く：決まった長さ（下から戻る は 1 拍、ほかは 1 小節）
+				// 後ろに同じ種類・同じレーンの演出があるなら、そこまで縮める
 				const std::string type = kKinds[g_PlaceKind].type;
 				float s = std::max(0.0f, snap(v.yToTime(mouse.y)));
 				float e = s + DefaultLen(g_PlaceKind, t);
 				for (const auto& o : g_Items)
-					if (o.type == type && o.start >= s - 0.0001f && o.start < e) e = o.start;
-				if (e - s < minLen - 0.0001f || Overlaps(s, e, -1, type))
-					g_Message = u8"同じ種類の演出と重なるので置けません";
+					if (o.type == type && (o.lanes & placeLanes) != 0u && o.start >= s - 0.0001f && o.start < e) e = o.start;
+				if (e - s < minLen - 0.0001f || Overlaps(s, e, -1, type, placeLanes))
+					g_Message = u8"同じレーンに同じ種類の演出があるので置けません";
 				else
 				{
 					EditorGimmick g;
 					g.type = type;
 					g.start = s;
 					g.end = e;
+					g.lanes = placeLanes;
 					g.speed = kKinds[g_PlaceKind].speed;
 					float lenBeats = (e - s) / spb;
 					g.easeIn = g.easeOut = std::min(0.5f, lenBeats * 0.25f);	// 短い演出は入り・抜けも短く
 					g_Items.push_back(g);
 					g_Selected = (int)g_Items.size() - 1;
 					SortKeepSelection();
-					g_Message = std::string(kKinds[g_PlaceKind].label) + u8" を置きました";
+					g_Message = std::string(kKinds[g_PlaceKind].label) + u8" を置きました（" + LanesText(placeLanes) + u8"）";
 				}
 			}
-			else g_Selected = -1;	// 何もない所：選ぶのをやめる
 		}
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
 		{
 			if (hoverIndex >= 0)
 			{
-				g_Items.erase(g_Items.begin() + hoverIndex);
-				g_Selected = -1;
-				g_Message = u8"消しました";
+				// そのレーンから外す。1 本も残らなければ演出ごと消す
+				EditorGimmick& g = g_Items[hoverIndex];
+				g.lanes &= ~(1u << hoverLane);
+				if (g.lanes == 0u)
+				{
+					g_Items.erase(g_Items.begin() + hoverIndex);
+					g_Selected = -1;
+					g_Message = u8"消しました";
+				}
+				else g_Message = std::string(kLaneNames[hoverLane]) + u8" のレーンから外しました";
 			}
-			else g_PlaceKind = -1;	// 何もない所の右クリック：置くのをやめる
+			else if (g_PlaceKind >= 0) g_PlaceKind = -1;	// 置いている時の右クリック：置くのをやめる
 		}
-		return true;	// 列の上は、ノーツの操作をしない
+		draw->PopClipRect();
+		return true;	// 帯の上と、置いている間は、ノーツの操作をしない
 	}
 }

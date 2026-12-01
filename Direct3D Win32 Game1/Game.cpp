@@ -18,6 +18,7 @@
 #include "imgui_impl_dx11.h"
 #include "WICTextureLoader.h"
 #include "ChartRecord.h"
+#include "ChartCamera.h"
 
 extern void ExitGame() noexcept;
 #include <vector>
@@ -1083,7 +1084,8 @@ void Game::Update(DX::StepTimer const& timer)
     }
 
     // ─ カメラ移動（J/L: X軸  I/K: Y軸  U/O: Z軸）──────────────────
-    UpdateCamera();
+    //   収録モードの間は J K L をノーツを叩くのに使うので、カメラは動かさない
+    if (!ChartRecord::IsRecording()) UpdateCamera();
 
     // （ノーツ判定関数は現在コメントアウト中）
 
@@ -1352,15 +1354,19 @@ void Game::Update(DX::StepTimer const& timer)
             };
         f.ctx.travelSec = std::max(g_minTravelTime, g_approachBeats * f.ctx.SecPerBeat());
 
+        const bool wasRecording = ChartRecord::IsRecording();
         int placed = ChartRecord::Update(f, notes);
-        //R押したらスタート
-        if (placed > 0)
+        if (wasRecording && !ChartRecord::IsRecording())    //スペースで止めて、収録モードが終わった
         {
-            g_chartStatusMessage = "Recorded " + std::to_string(placed) + " notes";
+            g_chartStatusMessage = "Record mode OFF (recorded " + std::to_string(placed) + " notes)";
             g_chartStatusIsError = false;
         }
 
-        if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_R, false))
+        //R か ●ボタンで 収録モードに入る／やめる
+        //（ボタンは Render で描くので、押されたのは次のフレームの ConsumeClick で受け取る）
+        const bool recClicked = ChartRecord::ConsumeClick();
+        const bool recKey = !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_R, false);
+        if (recClicked || recKey)
         {
             if (!ChartRecord::IsRecording())
             {
@@ -1463,6 +1469,7 @@ void Game::Render()
                 return !g_chartStatusIsError;
             };
         ChartGimmicks::DrawPanel(gt, noteTimes, filename, kGameRoot, saveToGame);
+        ChartCamera::DrawPanel(gt, filename, kGameRoot, saveToGame);
     }
     {   //テストプレイのゲームの窓を、まんなかに 16:9 で入れる（「Show inside editor」がオンの時）
         ImVec2 cp = EditorShell::CentralPos(), cs = EditorShell::CentralSize();
@@ -3093,6 +3100,14 @@ void Game::Render()
             case BGMstate::pause: ResumePlayback(); break;
             }
         }
+        // 収録ボタン：●＝収録モードに入る ／ ‖＝やめる（R キーと同じ）
+        ImGui::SameLine();
+        ChartRecord::DrawButton(ImGui::GetFontSize());  //ImageButton は余白の分大きくなるので、文字の高さで Play/Pause と同じ高さになる
+        if (ChartRecord::IsRecording())
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.95f, 0.3f, 0.3f, 1.0f), "REC");
+        }
         ImGui::SameLine();
         // 先頭に戻るボタン
         if (ImGui::Button("BACK", ImVec2(80, 0)))
@@ -3641,6 +3656,7 @@ void Game::SaveChart(std::string name)
     file << "]";
     ChartExtras::WriteExtras(file);   //カメラと、エディターが知らない項目（tracks など）をそのまま書き戻す
     ChartGimmicks::Write(file);       //演出（"gimmicks"）
+    ChartCamera::Write(file);
     file << "\n}\n";
 
     file.close();
@@ -3730,7 +3746,7 @@ void Game::LoadChart(std::string name)
     ChartExtras::OnLoad(j); //エディターが知らない項目とカメラを覚える
     ChartGimmicks::OnLoad(j);   //演出（"gimmicks"）
 
-    // メタ情報（なければ現状維持）
+    //メタ情報（なければ現状維持）
     if (j.contains("meta"))
     {
         if (j["meta"].contains("bpm")) bpm = j["meta"]["bpm"].get<float>();
@@ -3896,6 +3912,14 @@ void Game::LoadChart(std::string name)
     }
     if (j["meta"].contains("offset")) m_BaseOffset = j["meta"]["offset"].get<float>();
 
+    {
+        EditorTimeInfo ct;
+        ct.bpm = bpm;
+        ct.offset = m_BaseOffset;
+        ct.beatsPerMeasure = beatsPerMeasure;
+        ChartCamera::OnLoad(j, ct);
+    }
+
     // ロード後の状態リセット
     sound.Stop(SOUND_LABEL_BGM001);
     bgmstate = BGMstate::stop;
@@ -3984,7 +4008,7 @@ void Game::DrawNoteEditorView(float regionX, float regionY, float regionW, float
     ImDrawList* draw = ImGui::GetWindowDrawList();
     ImVec2 origin = ImGui::GetCursorScreenPos();
     constexpr float kSpectrumW = 80.0f;
-    constexpr float kGimmickW = 34.0f;  //演出の列（レーンとスペクトラムの間）
+    constexpr float kGimmickW = 0.0f;   //演出の列（11/24 から演出はレーンの上に置くので 0。戻すなら 34）
     float laneRegionW = regionW - kSpectrumW - kGimmickW;
     const int laneCount = 6;
     const float kNowRatio = 0.7f;   //NOWラインの高さ（上から 70%）。下の 30% が過去
@@ -4217,7 +4241,24 @@ void Game::DrawNoteEditorView(float regionX, float regionY, float regionW, float
         gv.yToTime = YToTime;
         gv.snap = [this](float t) { return SnapTime(t); };
         if (ChartGimmicks::DrawTimeline(gv, gt)) canvasHovered = false;
+
+        //カメラの設定を左に出す
+        {
+            ChartCamera::TimeLineView cv;
+            cv.draw = draw;
+            cv.laneX0 = origin.x;
+            cv.laneX1 = gimmickX0;
+            cv.yTop = origin.y;
+            cv.yBottom = canvasBottom;
+            cv.hovered = canvasHovered;
+            cv.timeToY = TimeToY;
+            cv.yToTime = YToTime;
+            cv.snap = [this](float t) { return SnapTime(t); };
+            if (ChartCamera::DrawTimeLine(cv, gt)) canvasHovered = false;
+        }
     }
+
+
 
     // ── 選ぶ（M：投げ縄）・まとめて動かす・コピー・貼る ──
     //   M の「選ぶ」の時：何もない所をドラッグ = 投げ縄で囲んで選ぶ（Shift で足す）
@@ -5636,12 +5677,17 @@ void Game::SetupEditorCommands()
     auto timeInfo = [this]()
         {
             EditorTimeInfo t;
+
+            //カメラ
+            float cameraStart = 0.0f;
             t.bpm = bpm;
             t.offset = m_BaseOffset;
             t.beatsPerMeasure = beatsPerMeasure;
             t.now = (bgmstate == BGMstate::play) ? musicTime : m_EditorScrollTime;
+            if (ChartCamera::SelectedStart(&cameraStart)) t.now = cameraStart;
             return t;
         };
+
 
     // ---- ファイル ----
     add("file.save", u8"保存", "save", u8"ファイル", ImGuiMod_Ctrl | ImGuiKey_S, true, false, [this]()
@@ -5674,6 +5720,7 @@ void Game::SetupEditorCommands()
         });
     add("test.top", u8"テストプレイ（最初から）", "test_top", u8"再生", ImGuiMod_Shift | ImGuiKey_F5, true, false,
         [saveToGame]() { ChartExtras::PlayFromTop(filename, kGameRoot, saveToGame); });
+
 
     // ---- 画面 ----
     add("view.2d", u8"2D の譜面", "view2d", u8"画面", ImGuiKey_F2, true, true, [this]()
@@ -5718,4 +5765,5 @@ void Game::SetupEditorCommands()
     EditorShell::DefaultDock("Debug Info", EditorDock::RightBottom);    //デバッグの数字と判定の数は、右下にタブでまとめる
     EditorShell::DefaultDock("Judgge", EditorDock::RightBottom);
     EditorShell::DefaultDock("Performance", EditorDock::RightBottom);
+    EditorShell::DefaultDock(u8"カメラ###Camera", EditorDock::Right);
 }
